@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal
 
@@ -226,7 +226,7 @@ def _audit_remote_event(event: str, device_id: str | None = None) -> None:
         )
         conn.execute(
             "DELETE FROM remote_security_audit WHERE occurred_at < ?",
-            ((datetime.now(timezone.utc) - __import__("datetime").timedelta(days=90)).isoformat(),),
+            ((datetime.now(timezone.utc) - timedelta(days=90)).isoformat(),),
         )
         conn.commit()
     except Exception:
