@@ -1,6 +1,7 @@
 """API local da Plataforma SERMAX, com projetos persistentes e histórico SQLite."""
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import os
@@ -27,6 +28,7 @@ from attachment_service import router as attachments_router
 from device_auth import DeviceAuthenticationError, authenticate_device_headers
 from device_pairing_api import create_pairing_router
 from ocr_service import get_ocr_engine_status
+from pairing_rate_limit import SQLiteSlidingWindowRateLimiter
 from request_body_limit import RequestBodyLimitMiddleware
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +41,12 @@ CHAT_LOCK = threading.Lock()
 STREAM_SLOT = threading.Lock()
 CORE_MODULE: Any = None
 CORE_ERROR: str | None = None
+
+# Limites persistentes aplicados somente às sessões remotas autenticadas.
+REMOTE_REQUEST_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=120, window_seconds=60)
+REMOTE_MUTATION_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=30, window_seconds=60)
+REMOTE_CHAT_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=6, window_seconds=60)
+REMOTE_UPLOAD_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=10, window_seconds=60)
 
 app = FastAPI(title="SERMAX Platform API", version="0.3.0", docs_url=None, redoc_url=None)
 WEB_DIR = ROOT / "SERMAX-Platform"
@@ -282,6 +290,32 @@ async def local_origin_guard(request: Request, call_next):
     except DeviceAuthenticationError:
         return JSONResponse(status_code=401, content={"detail": "Dispositivo não autenticado."})
 
+    # Contadores por dispositivo, persistentes no banco de segurança. O ID é
+    # transformado em hash antes de compor a chave armazenada.
+    device_bucket = hashlib.sha256(device_id.encode("utf-8")).hexdigest()
+    checks = [(REMOTE_REQUEST_RATE_LIMITER, f"remote:request:{device_bucket}")]
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        checks.append((REMOTE_MUTATION_RATE_LIMITER, f"remote:mutation:{device_bucket}"))
+    if request.method == "POST" and request.url.path in {"/api/chat", "/api/chat/stream"}:
+        checks.append((REMOTE_CHAT_RATE_LIMITER, f"remote:chat:{device_bucket}"))
+    if request.method == "POST" and request.url.path.endswith("/attachments"):
+        checks.append((REMOTE_UPLOAD_RATE_LIMITER, f"remote:upload:{device_bucket}"))
+    try:
+        for limiter, key in checks:
+            if not limiter.allow(key, str(SECURITY_DB_PATH)):
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Limite de requisições atingido. Aguarde antes de tentar novamente."},
+                    headers={"Retry-After": "60", "Cache-Control": "no-store"},
+                )
+    except Exception:
+        # Falha do armazenamento de segurança bloqueia a requisição remota.
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Controle de segurança temporariamente indisponível."},
+            headers={"Cache-Control": "no-store"},
+        )
+
     request.state.sermax_device_id = device_id
     return await call_next(request)
 
@@ -334,9 +368,8 @@ def device_logout(request: Request, response: Response):
 
 @app.get("/api/health")
 def health():
-    return {"status": "online", "service": "sermax-platform-api", "version": app.version,
-            "core": "loaded" if CORE_MODULE is not None else ("error" if CORE_ERROR else "not_loaded"),
-            "timestamp": utc_now()}
+    # Endpoint público intencionalmente mínimo, sem estado interno do núcleo.
+    return {"status": "online", "service": "sermax-platform-api", "version": app.version}
 
 
 @app.get("/api/models")
