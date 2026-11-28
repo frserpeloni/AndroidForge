@@ -4,6 +4,7 @@ import hashlib
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -113,6 +114,53 @@ class RemoteAccessGuardTests(unittest.TestCase):
             response = self.client.get("/api/projects", headers=headers)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(semaphore._value, 1)
+
+    def test_remote_streaming_slot_is_held_until_stream_finishes(self):
+        device, credential = self._credential()
+        headers = {
+            **self.proxy_headers,
+            "cookie": f"sermax_device_id={device}; sermax_device_credential={credential}",
+        }
+        started = threading.Event()
+        release = threading.Event()
+        response_data = {}
+        semaphore = asyncio.Semaphore(1)
+
+        def fake_chat_request(payload, on_update=None):
+            started.set()
+            if on_update is not None:
+                on_update("resposta parcial")
+            if not release.wait(timeout=5):
+                raise RuntimeError("stream test timed out")
+            return {
+                "conversation_id": "stream-test",
+                "answer": "resposta completa",
+                "created_at": "2026-11-28T00:00:00+00:00",
+            }
+
+        def consume_stream():
+            with self.client.stream(
+                "POST",
+                "/api/chat/stream",
+                json={"message": "teste de streaming"},
+                headers=headers,
+            ) as response:
+                response_data["status"] = response.status_code
+                response_data["body"] = response.read().decode("utf-8")
+
+        with patch.object(server, "REMOTE_REQUEST_SEMAPHORE", semaphore), \
+             patch.object(server, "_chat_request", side_effect=fake_chat_request):
+            consumer = threading.Thread(target=consume_stream)
+            consumer.start()
+            self.assertTrue(started.wait(timeout=3))
+            self.assertEqual(semaphore._value, 0)
+            release.set()
+            consumer.join(timeout=5)
+            self.assertFalse(consumer.is_alive())
+
+        self.assertEqual(response_data["status"], 200)
+        self.assertIn("event: complete", response_data["body"])
+        self.assertEqual(semaphore._value, 1)
 
     def test_remote_concurrency_limit_rejects_when_capacity_is_exhausted(self):
         device, credential = self._credential()
