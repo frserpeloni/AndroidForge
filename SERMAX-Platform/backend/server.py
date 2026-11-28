@@ -23,6 +23,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 import ipaddress
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from attachment_service import router as attachments_router
@@ -373,9 +374,12 @@ async def local_origin_guard(request: Request, call_next):
 
     request.state.sermax_device_id = device_id
     try:
-        return await call_next(request)
-    finally:
+        response = await call_next(request)
+    except Exception:
         REMOTE_REQUEST_SEMAPHORE.release()
+        raise
+    response.background = BackgroundTask(REMOTE_REQUEST_SEMAPHORE.release)
+    return response
 
 
 # Limita o corpo antes do parser JSON/multipart, inclusive em uploads fragmentados.
