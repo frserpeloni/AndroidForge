@@ -101,6 +101,18 @@ class RemoteAccessGuardTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(audit, ("authentication_rejected", None))
 
+    def test_remote_concurrency_slot_is_released_after_response(self):
+        device, credential = self._credential()
+        headers = {
+            **self.proxy_headers,
+            "cookie": f"sermax_device_id={device}; sermax_device_credential={credential}",
+        }
+        semaphore = asyncio.Semaphore(1)
+        with patch.object(server, "REMOTE_REQUEST_SEMAPHORE", semaphore):
+            response = self.client.get("/api/projects", headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(semaphore._value, 1)
+
     def test_remote_concurrency_limit_rejects_when_capacity_is_exhausted(self):
         device, credential = self._credential()
         headers = {
