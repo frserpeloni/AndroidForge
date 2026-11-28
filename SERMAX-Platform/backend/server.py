@@ -196,6 +196,47 @@ def load_core():
     return CORE_MODULE
 
 
+def _audit_remote_event(event: str, device_id: str | None = None) -> None:
+    """Registra eventos de segurança sem cookies, credenciais, IPs ou conteúdo."""
+    device_hash = (
+        hashlib.sha256(device_id.encode("utf-8")).hexdigest()
+        if isinstance(device_id, str) and device_id
+        else None
+    )
+    conn = None
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(SECURITY_DB_PATH, timeout=5)
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS remote_security_audit (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                occurred_at TEXT NOT NULL,
+                event TEXT NOT NULL,
+                device_hash TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_remote_security_audit_time
+            ON remote_security_audit(occurred_at)
+        """)
+        conn.execute(
+            "INSERT INTO remote_security_audit(occurred_at,event,device_hash) VALUES(?,?,?)",
+            (utc_now(), event, device_hash),
+        )
+        conn.execute(
+            "DELETE FROM remote_security_audit WHERE occurred_at < ?",
+            ((datetime.now(timezone.utc) - __import__("datetime").timedelta(days=90)).isoformat(),),
+        )
+        conn.commit()
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def project_or_404(conn: sqlite3.Connection, project_id: str, include_archived: bool = False):
     row = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
     if row is None or (row["archived"] and not include_archived):
@@ -290,6 +331,7 @@ async def local_origin_guard(request: Request, call_next):
             db_path=SECURITY_DB_PATH,
         )
     except DeviceAuthenticationError:
+        _audit_remote_event("authentication_rejected")
         return JSONResponse(status_code=401, content={"detail": "Dispositivo não autenticado."})
 
     # Contadores por dispositivo, persistentes no banco de segurança. O ID é
@@ -305,6 +347,7 @@ async def local_origin_guard(request: Request, call_next):
     try:
         for limiter, key in checks:
             if not limiter.allow(key, str(SECURITY_DB_PATH)):
+                _audit_remote_event("rate_limit_rejected", device_id)
                 return JSONResponse(
                     status_code=429,
                     content={"detail": "Limite de requisições atingido. Aguarde antes de tentar novamente."},
@@ -321,6 +364,7 @@ async def local_origin_guard(request: Request, call_next):
     try:
         await asyncio.wait_for(REMOTE_REQUEST_SEMAPHORE.acquire(), timeout=0.05)
     except asyncio.TimeoutError:
+        _audit_remote_event("concurrency_limit_rejected", device_id)
         return JSONResponse(
             status_code=429,
             content={"detail": "Capacidade simultânea da Plataforma atingida. Tente novamente."},
@@ -378,6 +422,7 @@ def device_logout(request: Request, response: Response):
             samesite="strict",
         )
     response.headers["Cache-Control"] = "no-store"
+    _audit_remote_event("device_session_logout", device_id)
     return {"logged_out": True, "device_id": device_id}
 
 @app.get("/api/health")
