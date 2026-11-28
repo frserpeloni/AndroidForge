@@ -1,6 +1,7 @@
 """API local da Plataforma SERMAX, com projetos persistentes e histórico SQLite."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib
 import json
@@ -47,6 +48,7 @@ REMOTE_REQUEST_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=120, window_s
 REMOTE_MUTATION_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=30, window_seconds=60)
 REMOTE_CHAT_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=6, window_seconds=60)
 REMOTE_UPLOAD_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=10, window_seconds=60)
+REMOTE_REQUEST_SEMAPHORE = asyncio.Semaphore(16)
 
 app = FastAPI(title="SERMAX Platform API", version="0.3.0", docs_url=None, redoc_url=None)
 WEB_DIR = ROOT / "SERMAX-Platform"
@@ -316,8 +318,20 @@ async def local_origin_guard(request: Request, call_next):
             headers={"Cache-Control": "no-store"},
         )
 
+    try:
+        await asyncio.wait_for(REMOTE_REQUEST_SEMAPHORE.acquire(), timeout=0.05)
+    except asyncio.TimeoutError:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Capacidade simultânea da Plataforma atingida. Tente novamente."},
+            headers={"Retry-After": "2", "Cache-Control": "no-store"},
+        )
+
     request.state.sermax_device_id = device_id
-    return await call_next(request)
+    try:
+        return await call_next(request)
+    finally:
+        REMOTE_REQUEST_SEMAPHORE.release()
 
 
 # Limita o corpo antes do parser JSON/multipart, inclusive em uploads fragmentados.
