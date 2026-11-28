@@ -34,14 +34,28 @@ class WorkspaceAdapterTests(unittest.TestCase):
                 with self.subTest(name=name), self.assertRaises(WorkspaceError):
                     ws.read_text(name)
 
-    def test_platform_agent_adapter_blocks_server_but_allows_other_backend_modules(self):
+    def test_platform_agent_adapter_allows_only_the_two_task_files(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             adapter = PlatformWorkspaceAdapter(root)
-            with self.assertRaises(WorkspaceError):
-                adapter.preview("backend/server.py", "SERVER = 'replacement'\n")
-            diff = adapter.preview("backend/instance_lock.py", "LOCK_ENABLED = True\n")
-            self.assertIsInstance(diff, str)
+            for allowed in (
+                "backend/lan_security.py",
+                "tests/test_lan_security.py",
+            ):
+                with self.subTest(allowed=allowed):
+                    diff = adapter.preview(allowed, "VALUE = True\n")
+                    self.assertIsInstance(diff, str)
+
+            for blocked in (
+                "backend/server.py",
+                "backend/device_auth.py",
+                "backend/instance_lock.py",
+                "tests/test_api.py",
+                "README.md",
+                "sermax_platform_launcher.py",
+            ):
+                with self.subTest(blocked=blocked), self.assertRaises(WorkspaceError):
+                    adapter.preview(blocked, "VALUE = True\n")
 
     def test_blocks_symlink_escape(self):
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as outside:
