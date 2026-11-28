@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import server
 from lan_security import approve_pairing_locally, finalize_pairing, generate_pairing_code, reserve_pairing
+from pairing_rate_limit import SQLiteSlidingWindowRateLimiter
 
 
 PUBLIC_HOST = "sermax-test.example.ts.net"
@@ -64,6 +65,30 @@ class RemoteAccessGuardTests(unittest.TestCase):
         with patch.dict(os.environ, {"SERMAX_REMOTE_ACCESS_ENABLED": "0"}):
             response = self.client.get("/api/health", headers=self.local_headers)
         self.assertEqual(response.status_code, 200)
+
+
+    def test_remote_authenticated_requests_are_rate_limited_per_device(self):
+        device, credential = self._credential()
+        headers = {
+            **self.proxy_headers,
+            "cookie": f"sermax_device_id={device}; sermax_device_credential={credential}",
+        }
+        with patch.object(server, "REMOTE_REQUEST_RATE_LIMITER",
+                          SQLiteSlidingWindowRateLimiter(limit=1, window_seconds=60)):
+            first = self.client.get("/api/projects", headers=headers)
+            second = self.client.get("/api/projects", headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+        self.assertEqual(second.headers.get("retry-after"), "60")
+        self.assertEqual(second.headers.get("cache-control"), "no-store")
+
+    def test_public_health_endpoint_does_not_disclose_core_state(self):
+        response = self.client.get("/api/health", headers=self.proxy_headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            set(response.json()),
+            {"status", "service", "version"},
+        )
 
     def test_remote_data_routes_require_individual_device_credential(self):
         missing = self.client.get("/api/projects", headers=self.proxy_headers)
