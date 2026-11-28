@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -84,7 +85,7 @@ class RemoteAccessGuardTests(unittest.TestCase):
         self.assertEqual(second.status_code, 429)
         self.assertEqual(second.headers.get("retry-after"), "60")
         self.assertEqual(second.headers.get("cache-control"), "no-store")
-        with sqlite3.connect(server.SECURITY_DB_PATH) as conn:
+        with closing(sqlite3.connect(server.SECURITY_DB_PATH)) as conn:
             audit = conn.execute(
                 "SELECT event,device_hash FROM remote_security_audit ORDER BY event_id DESC LIMIT 1"
             ).fetchone()
@@ -95,7 +96,7 @@ class RemoteAccessGuardTests(unittest.TestCase):
     def test_failed_authentication_is_audited_without_credentials(self):
         response = self.client.get("/api/projects", headers=self.proxy_headers)
         self.assertEqual(response.status_code, 401)
-        with sqlite3.connect(server.SECURITY_DB_PATH) as conn:
+        with closing(sqlite3.connect(server.SECURITY_DB_PATH)) as conn:
             audit = conn.execute(
                 "SELECT event,device_hash FROM remote_security_audit ORDER BY event_id DESC LIMIT 1"
             ).fetchone()
@@ -124,7 +125,7 @@ class RemoteAccessGuardTests(unittest.TestCase):
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.headers.get("retry-after"), "2")
         self.assertEqual(response.headers.get("cache-control"), "no-store")
-        with sqlite3.connect(server.SECURITY_DB_PATH) as conn:
+        with closing(sqlite3.connect(server.SECURITY_DB_PATH)) as conn:
             audit = conn.execute(
                 "SELECT event FROM remote_security_audit ORDER BY event_id DESC LIMIT 1"
             ).fetchone()
