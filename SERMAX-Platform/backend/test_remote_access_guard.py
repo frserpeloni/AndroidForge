@@ -1,6 +1,8 @@
 """Testes da política de acesso remoto atrás de proxy confiável."""
 import asyncio
+import hashlib
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -82,6 +84,22 @@ class RemoteAccessGuardTests(unittest.TestCase):
         self.assertEqual(second.status_code, 429)
         self.assertEqual(second.headers.get("retry-after"), "60")
         self.assertEqual(second.headers.get("cache-control"), "no-store")
+        with sqlite3.connect(server.SECURITY_DB_PATH) as conn:
+            audit = conn.execute(
+                "SELECT event,device_hash FROM remote_security_audit ORDER BY event_id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(audit[0], "rate_limit_rejected")
+        self.assertEqual(audit[1], hashlib.sha256(device.encode("utf-8")).hexdigest())
+        self.assertNotIn(credential, str(audit))
+
+    def test_failed_authentication_is_audited_without_credentials(self):
+        response = self.client.get("/api/projects", headers=self.proxy_headers)
+        self.assertEqual(response.status_code, 401)
+        with sqlite3.connect(server.SECURITY_DB_PATH) as conn:
+            audit = conn.execute(
+                "SELECT event,device_hash FROM remote_security_audit ORDER BY event_id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(audit, ("authentication_rejected", None))
 
     def test_remote_concurrency_limit_rejects_when_capacity_is_exhausted(self):
         device, credential = self._credential()
@@ -94,6 +112,11 @@ class RemoteAccessGuardTests(unittest.TestCase):
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.headers.get("retry-after"), "2")
         self.assertEqual(response.headers.get("cache-control"), "no-store")
+        with sqlite3.connect(server.SECURITY_DB_PATH) as conn:
+            audit = conn.execute(
+                "SELECT event FROM remote_security_audit ORDER BY event_id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(audit, ("concurrency_limit_rejected",))
 
     def test_public_health_endpoint_does_not_disclose_core_state(self):
         response = self.client.get("/api/health", headers=self.proxy_headers)
