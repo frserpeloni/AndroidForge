@@ -1,4 +1,5 @@
 """Testes da política de acesso remoto atrás de proxy confiável."""
+import asyncio
 import os
 import tempfile
 import unittest
@@ -81,6 +82,18 @@ class RemoteAccessGuardTests(unittest.TestCase):
         self.assertEqual(second.status_code, 429)
         self.assertEqual(second.headers.get("retry-after"), "60")
         self.assertEqual(second.headers.get("cache-control"), "no-store")
+
+    def test_remote_concurrency_limit_rejects_when_capacity_is_exhausted(self):
+        device, credential = self._credential()
+        headers = {
+            **self.proxy_headers,
+            "cookie": f"sermax_device_id={device}; sermax_device_credential={credential}",
+        }
+        with patch.object(server, "REMOTE_REQUEST_SEMAPHORE", asyncio.Semaphore(0)):
+            response = self.client.get("/api/projects", headers=headers)
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers.get("retry-after"), "2")
+        self.assertEqual(response.headers.get("cache-control"), "no-store")
 
     def test_public_health_endpoint_does_not_disclose_core_state(self):
         response = self.client.get("/api/health", headers=self.proxy_headers)
