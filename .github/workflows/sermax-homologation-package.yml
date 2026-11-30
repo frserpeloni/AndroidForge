@@ -122,14 +122,13 @@ jobs:
 
           $required = Get-ChildItem -LiteralPath $root -Recurse -File
           if ($required.Count -lt 20) { throw "Pacote incompleto: somente $($required.Count) arquivos." }
-          $zip = Join-Path $env:GITHUB_WORKSPACE "SERMAX-HOMOLOGACAO.zip"
-          Compress-Archive -Path (Join-Path $root "*") -DestinationPath $zip -CompressionLevel Optimal
-          Get-FileHash -LiteralPath $zip -Algorithm SHA256 | Format-List
+          $hashes = Get-ChildItem -LiteralPath $root -Recurse -File | Get-FileHash -Algorithm SHA256
+          $hashes | Format-Table -AutoSize
 
-      - name: Upload homologation ZIP
+      - name: Upload homologation package
         uses: actions/upload-artifact@v4
         with:
           name: SERMAX-HOMOLOGACAO
-          path: SERMAX-HOMOLOGACAO.zip
+          path: SERMAX-HOMOLOGACAO/
           if-no-files-found: error
           retention-days: 14
