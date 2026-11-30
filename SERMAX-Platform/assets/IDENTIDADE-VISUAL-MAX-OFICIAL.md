@@ -3,32 +3,37 @@
 Status: decisões visuais confirmadas pelo responsável do projeto em 30/11/2026.
 Responsável pela aprovação: proprietário do projeto SERMAX.
 
-## 1. Rosto oficial do MAX, avatar principal
+## 1. Avatar oficial do MAX
 
-Arquivo-fonte recebido nesta conversa:
-- Nome original: `rosto aprovado 23 11 26.png`
+Arquivo-fonte recebido:
+- Nome: `rosto aprovado 23 11 26.png`
 - SHA-256: `aa5e394b3ac4df65f17b826fbe10796a86400024078e97147905323a09888e96`
 - Tamanho: 177.338 bytes
 - Dimensões: 1374 x 1536 pixels
 - Formato real detectado: WebP, apesar da extensão .png recebida.
-- Descrição identificadora: figura encapuzada em preto, formada por caracteres digitais verdes, olhos verdes luminosos e fundo preto.
-- Uso: rosto/avatar oficial do MAX na plataforma SERMAX, telas, interface e materiais em que o avatar isolado for necessário.
+- Descrição: figura encapuzada formada por caracteres digitais verdes, olhos verdes luminosos e fundo preto.
+- Uso: avatar isolado do MAX na plataforma SERMAX e interfaces.
 
-## 2. Composição visual oficial de marketing
+## 2. Composição visual SERMAX / MAX aprovada
 
-O responsável também enviou uma segunda imagem, com o personagem encapuzado, inscrição SERMAX no capuz, marca SERMAX em destaque na parte inferior e identificação MAX.
-- Nome de origem apresentado: `Retrato Cibernético Neon SERMAX MAX.png`
-- Uso: composição visual de marketing e apresentação pública.
-- Esta imagem é um ativo distinto do avatar isolado. Não substituir um pelo outro.
+O responsável confirmou que também gostou desta composição e quer mantê-la como referência visual aprovada.
+- Arquivo-fonte recebido: `Retrato Cibernético Neon SERMAX MAX.png`
+- SHA-256: `97dfa86844675b7cdf8ee9a1fc2543d224c806e0e9658d7447542aeaec41d5de`
+- Tamanho: 2.124.184 bytes
+- Dimensões: 1536 x 1024 pixels
+- Formato: PNG, RGB.
+- Descrição: personagem encapuzado com olhos verdes, inscrição SERMAX no capuz, marca SERMAX em destaque na parte inferior e identificação MAX.
+- Uso: composição visual de marketing, apresentação pública e materiais institucionais.
+- Esta composição é um ativo distinto do avatar isolado da seção 1. Não substituir um pelo outro.
 
 ## 3. Regras obrigatórias de preservação
 
-1. As duas imagens acima são referências visuais aprovadas e têm finalidades distintas.
+1. As duas imagens são referências visuais aprovadas e têm finalidades distintas.
 2. Não redesenhar, reinterpretar, substituir ou gerar versões semelhantes no lugar dos originais.
-3. Não usar o antigo arquivo `SERMAX-Platform/assets/sermax-rosto-oficial.svg` como rosto aprovado. Ele foi identificado pelo responsável como incorreto.
-4. Preservar os arquivos originais recebidos. Se houver conversão para compatibilidade técnica, manter o original intacto e registrar a derivação.
-5. A plataforma deve exibir o avatar oficial do item 1. Materiais de marketing devem respeitar a composição do item 2.
-6. Toda decisão aprovada de identidade, interface, arquitetura ou produto deve ser registrada no GitHub na mesma etapa em que for aprovada, com data, escopo, origem, arquivo-fonte quando houver e regras de preservação.
+3. Não usar o antigo arquivo `SERMAX-Platform/assets/sermax-rosto-oficial.svg` como rosto aprovado. O responsável identificou esse SVG como incorreto.
+4. Preservar os arquivos originais. Se houver conversão para compatibilidade técnica, manter o original intacto e registrar a derivação.
+5. A plataforma deve exibir o avatar oficial da seção 1. Materiais de marketing podem usar a composição da seção 2.
+6. Toda decisão aprovada de identidade, interface, arquitetura ou produto deve ser registrada no GitHub na mesma etapa em que for aprovada, com data, escopo, origem, arquivo-fonte e regras de preservação.
 7. Não marcar um ativo binário como armazenado no GitHub até verificar seu caminho e conteúdo no repositório.
 
 ## 4. Origem e backup
@@ -37,7 +42,7 @@ O usuário mantém cópias das imagens na biblioteca do ChatGPT e em seus própr
 
 ## 5. Estado do backup GitHub
 
-Este documento registra a decisão e os identificadores dos ativos. O commit deste documento não equivale ao upload dos arquivos binários. O upload dos PNGs/WebP originais ainda precisa ser concluído e verificado no repositório.
+Este documento registra as decisões e os identificadores dos ativos. O commit deste documento não equivale ao upload dos arquivos binários. Os arquivos originais ainda precisam ser enviados e verificados no repositório.
 
 ## 6. Histórico de correção
 
