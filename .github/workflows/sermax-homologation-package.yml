@@ -1,0 +1,135 @@
+name: SERMAX Homologation Package
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - sermax-platform-agent-scope-20261122
+    paths:
+      - "SERMAX-Platform/**"
+      - "SERMAX-Windows/sermax_core.py"
+      - "SERMAX-Windows/sermax_*.py"
+      - "SERMAX-Windows/ferramenta_windows.py"
+      - ".github/workflows/sermax-homologation-package.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare isolated homologation bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:GITHUB_WORKSPACE "SERMAX-HOMOLOGACAO"
+          $platform = Join-Path $root "SERMAX-Platform"
+          $core = Join-Path $root "SERMAX-Windows"
+          New-Item -ItemType Directory -Force -Path $platform, $core | Out-Null
+
+          $platformFiles = @(
+            "SERMAX-Platform/index.html",
+            "SERMAX-Platform/app.js",
+            "SERMAX-Platform/styles.css",
+            "SERMAX-Platform/README.md",
+            "SERMAX-Platform/sermax_platform_launcher.py",
+            "SERMAX-Platform/assets/sermax-rosto-oficial.svg",
+            "SERMAX-Platform/backend/attachment_service.py",
+            "SERMAX-Platform/backend/device_auth.py",
+            "SERMAX-Platform/backend/device_pairing_api.py",
+            "SERMAX-Platform/backend/instance_lock.py",
+            "SERMAX-Platform/backend/lan_security.py",
+            "SERMAX-Platform/backend/ocr_service.py",
+            "SERMAX-Platform/backend/pairing_rate_limit.py",
+            "SERMAX-Platform/backend/request_body_limit.py",
+            "SERMAX-Platform/backend/requirements.txt",
+            "SERMAX-Platform/backend/run_local.bat",
+            "SERMAX-Platform/backend/server.py",
+            "SERMAX-Platform/backend/windows_autostart.py",
+            "SERMAX-Platform/backend/windows_stop.py",
+            "SERMAX-Platform/ADR-REMOTE-001-TRANSPORTE-HTTPS.md",
+            "SERMAX-Platform/ARQUITETURA-SERVIDOR-CENTRAL-E-CLIENTES-2026-11-20.md"
+          )
+
+          $coreFiles = @(
+            "SERMAX-Windows/sermax_core.py",
+            "SERMAX-Windows/ferramenta_windows.py",
+            "SERMAX-Windows/sermax_planejador.py",
+            "SERMAX-Windows/sermax_executor.py",
+            "SERMAX-Windows/sermax_tarefas.py",
+            "SERMAX-Windows/sermax_jarvis_adapter.py",
+            "SERMAX-Windows/sermax_jarvis_worker.py",
+            "SERMAX-Windows/sermax_pestinha_adapter.py",
+            "SERMAX-Windows/sermax_widget_state.py"
+          )
+
+          foreach ($relative in ($platformFiles + $coreFiles)) {
+            $source = Join-Path $env:GITHUB_WORKSPACE $relative
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+              throw "Arquivo obrigatório ausente: $relative"
+            }
+            $destination = Join-Path $root $relative
+            $parent = Split-Path -Parent $destination
+            New-Item -ItemType Directory -Force -Path $parent | Out-Null
+            Copy-Item -LiteralPath $source -Destination $destination
+          }
+
+          $readme = @'
+          SERMAX PLATFORM, PACOTE DE HOMOLOGACAO
+          ======================================
+
+          Este ZIP e uma compilacao de homologacao. Nao e instalador comercial,
+          nao e SERMAX.exe e nao ativa acesso remoto.
+
+          ESTRUTURA
+          SERMAX-Platform e SERMAX-Windows devem permanecer lado a lado.
+
+          INSTALACAO ISOLADA
+          1. Extraia esta pasta em C:\SERMAX-TESTE\SERMAX-HOMOLOGACAO.
+          2. Confirme que o Ollama esta instalado no PC central e que o modelo
+             esperado pelo seu nucleo esta disponivel.
+          3. Execute SERMAX-Platform\backend\run_local.bat.
+          4. A interface local sera servida em http://127.0.0.1:8765.
+
+          ACESSO POR OUTROS DISPOSITIVOS
+          O acesso pela internet ainda nao esta ativado neste pacote.
+          Nao execute tailscale funnel e nao altere firewall, bind ou portas.
+          O cliente Android e outros navegadores serao liberados depois da
+          integracao final e homologacao do tunel HTTPS e autenticacao.
+
+          DADOS E PRESERVACAO
+          A montagem nao inclui memoria_sermax.json, memoria_neural_pestinha.json,
+          bancos SQLite, anexos pessoais, logs, credenciais, .env, backups,
+          ambientes virtuais ou arquivos locais do operador.
+          Use uma pasta nova. Nao extraia sobre C:\SERMAX nem sobre instalacoes
+          existentes. Dados de homologacao permanecem separados.
+
+          OPENJARVIS
+          O pacote inclui o adaptador e worker, mas nao inclui o ambiente
+          .venv-jarvis nem modelos. A disponibilidade do OpenJarvis precisa
+          ser provisionada e testada no PC central. Nao declare essa integracao
+          operacional antes do teste.
+
+          STATUS
+          Consulte a PR #27 e o resultado do workflow para o commit exato.
+          Sucesso no CI nao substitui homologacao no computador real.
+          '@
+          Set-Content -LiteralPath (Join-Path $root "LEIA-ME-HOMOLOGACAO.txt") -Value $readme -Encoding UTF8
+
+          $required = Get-ChildItem -LiteralPath $root -Recurse -File
+          if ($required.Count -lt 20) { throw "Pacote incompleto: somente $($required.Count) arquivos." }
+          $zip = Join-Path $env:GITHUB_WORKSPACE "SERMAX-HOMOLOGACAO.zip"
+          Compress-Archive -Path (Join-Path $root "*") -DestinationPath $zip -CompressionLevel Optimal
+          Get-FileHash -LiteralPath $zip -Algorithm SHA256 | Format-List
+
+      - name: Upload homologation ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: SERMAX-HOMOLOGACAO
+          path: SERMAX-HOMOLOGACAO.zip
+          if-no-files-found: error
+          retention-days: 14
