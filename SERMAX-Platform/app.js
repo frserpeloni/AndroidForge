@@ -812,13 +812,64 @@
   async function refreshDevices() {
     const list = $("devicePendingList");
     const count = $("devicePendingCount");
-    if (!list || !count) return;
+    const activeList = $("deviceActiveList");
+    const activeCount = $("deviceActiveCount");
+    if (!list || !count || !activeList || !activeCount) return;
     list.textContent = "Consultando pedidos locais...";
+    activeList.textContent = "Consultando dispositivos ativos...";
     count.textContent = "Consultando...";
+    activeCount.textContent = "Consultando...";
     try {
-      const response = await fetch("/api/local/pairings/pending", {method:"GET", cache:"no-store"});
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Falha ao consultar pareamentos.");
+      const [pendingResponse, activeResponse] = await Promise.all([
+        fetch("/api/local/pairings/pending", {method:"GET", cache:"no-store"}),
+        fetch("/api/local/devices", {method:"GET", cache:"no-store"})
+      ]);
+      const [data, activeData] = await Promise.all([pendingResponse.json(), activeResponse.json()]);
+      if (!pendingResponse.ok) throw new Error(data.detail || "Falha ao consultar pareamentos.");
+      if (!activeResponse.ok) throw new Error(activeData.detail || "Falha ao consultar dispositivos ativos.");
+      activeList.replaceChildren();
+      const activeItems = Array.isArray(activeData.items) ? activeData.items : [];
+      activeCount.textContent = activeItems.length + (activeItems.length === 1 ? " dispositivo" : " dispositivos");
+      if (!activeItems.length) {
+        const emptyActive = document.createElement("p");
+        emptyActive.className = "device-empty";
+        emptyActive.textContent = "Nenhum dispositivo autorizado ativo.";
+        activeList.appendChild(emptyActive);
+      }
+      activeItems.forEach(item => {
+        const card = document.createElement("article");
+        card.className = "device-pending-card";
+        const details = document.createElement("div");
+        const device = document.createElement("h3");
+        device.textContent = item.device_id;
+        const expiry = document.createElement("p");
+        const expiryDate = new Date(Number(item.expires_at) * 1000);
+        expiry.textContent = "Credencial expira em: " + (Number.isNaN(expiryDate.getTime()) ? "horário indisponível" : expiryDate.toLocaleString("pt-BR"));
+        const created = document.createElement("small");
+        const createdDate = new Date(Number(item.created_at) * 1000);
+        created.textContent = "Autorizado em: " + (Number.isNaN(createdDate.getTime()) ? "horário indisponível" : createdDate.toLocaleString("pt-BR"));
+        details.append(device, expiry, created);
+        const revoke = document.createElement("button");
+        revoke.type = "button";
+        revoke.className = "secondary-button";
+        revoke.textContent = "Revogar acesso";
+        revoke.addEventListener("click", async () => {
+          if (!window.confirm("Revogar o acesso do dispositivo " + item.device_id + "? A ação encerra a credencial atual.")) return;
+          revoke.disabled = true;
+          try {
+            const result = await fetch("/api/local/devices/" + encodeURIComponent(item.device_id) + "/revoke", {method:"POST"});
+            const payload = await result.json();
+            if (!result.ok) throw new Error(payload.detail || "Falha ao revogar dispositivo.");
+            toast("Acesso revogado para " + item.device_id + ".");
+            await refreshDevices();
+          } catch (error) {
+            toast(error.message);
+            revoke.disabled = false;
+          }
+        });
+        card.append(details, revoke);
+        activeList.appendChild(card);
+      });
       list.replaceChildren();
       const items = Array.isArray(data.items) ? data.items : [];
       count.textContent = items.length + (items.length === 1 ? " pedido" : " pedidos");
