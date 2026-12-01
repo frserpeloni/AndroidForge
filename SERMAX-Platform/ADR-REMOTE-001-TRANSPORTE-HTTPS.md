@@ -85,3 +85,21 @@ Não atende ao cenário atual sem configuração de rede/roteador ou outro ponto
 ## Restrições de alteração
 
 Esta decisão não autoriza exposição imediata da API. Não executar `tailscale funnel`, não alterar bind, middleware, CORS, firewall ou configuração de rede até todos os gates acima estarem implementados e aprovados. Não fazer merge, retirar Draft ou publicar release. Não alterar `main`, `C:\\SERMAX`, memória pessoal, Terminal, backups ou Drive Connect.
+
+
+## Verificação documental complementar, 2026-12-01
+
+Consulta à documentação oficial atual do Tailscale:
+- Funnel segue em beta e publica uma URL HTTPS acessível pela internet sem cliente Tailscale no dispositivo visitante.
+- O proxy HTTP reverso do Funnel aceita como destino local `http://127.0.0.1`; não alterar o bind da API para `0.0.0.0`.
+- As portas públicas suportadas pelo Funnel são 443, 8443 e 10000.
+- Funnel exige MagicDNS, HTTPS/certificados e autorização de atributo Funnel na política do tailnet.
+- A URL pública não substitui autenticação da aplicação. Qualquer pessoa que conheça a URL alcança a camada pública do serviço.
+
+Referências oficiais:
+- https://tailscale.com/docs/features/tailscale-funnel
+- https://tailscale.com/docs/reference/tailscale-cli/funnel
+- https://tailscale.com/docs/use-cases/application-testing/share-local-dev-server-with-internet
+
+Pendência técnica explícita:
+A suíte `test_remote_access_guard.py` simula requisições recebidas de proxy loopback e injeta `Host`, `Origin` e `X-Forwarded-Proto`. Isso valida a política do middleware, mas não comprova quais cabeçalhos a versão instalada do Tailscale injeta no Windows real. Antes de ativar o Funnel, testar o fluxo com um endpoint de diagnóstico restrito, sem dados de usuário, e confirmar peer IP, Host, Origin e X-Forwarded-Proto. Remover o endpoint de diagnóstico após a validação. Não ativar o Funnel nesta etapa.
