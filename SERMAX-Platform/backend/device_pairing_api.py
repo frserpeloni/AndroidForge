@@ -186,6 +186,13 @@ def create_pairing_router(db_path_provider: Callable[[], Path]) -> APIRouter:
         )
         return {"device_id": payload.device_id.strip(), "authenticated": True}
 
+    @router.get("/api/local/devices")
+    def list_local_devices():
+        try:
+            return {"items": lan_security.list_active_devices(db_path_provider())}
+        except (OSError, RuntimeError):
+            raise HTTPException(status_code=503, detail="Não foi possível consultar os dispositivos ativos.")
+
     @router.post("/api/local/devices/{device_id}/revoke")
     def revoke_local_device(device_id: str):
         try:
