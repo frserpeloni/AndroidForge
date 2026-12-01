@@ -37,7 +37,7 @@ jobs:
             "SERMAX-Platform/styles.css",
             "SERMAX-Platform/README.md",
             "SERMAX-Platform/sermax_platform_launcher.py",
-            "SERMAX-Platform/assets/sermax-rosto-oficial.svg",
+            "SERMAX-Platform/assets/IDENTIDADE-VISUAL-MAX-OFICIAL.md",
             "SERMAX-Platform/backend/attachment_service.py",
             "SERMAX-Platform/backend/device_auth.py",
             "SERMAX-Platform/backend/device_pairing_api.py",
