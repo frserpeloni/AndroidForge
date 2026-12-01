@@ -380,6 +380,21 @@ def revoke(device: str, db_path: Path | str = DEFAULT_DB_PATH) -> bool:
             raise
 
 
+def list_active_devices(db_path: Path | str = DEFAULT_DB_PATH) -> list[dict[str, object]]:
+    """Lista metadados mínimos de credenciais ativas, sem expor hashes ou segredos."""
+    now = int(time.time())
+    with _connection(db_path) as conn:
+        rows = conn.execute(
+            """SELECT device, created_at, expires_at FROM device_credentials
+               WHERE revoked = 0 AND expires_at > ? ORDER BY created_at DESC, device""",
+            (now,),
+        ).fetchall()
+    return [
+        {"device_id": row[0], "created_at": row[1], "expires_at": row[2]}
+        for row in rows
+    ]
+
+
 def cleanup_expired(db_path: Path | str = DEFAULT_DB_PATH) -> int:
     """Remove códigos, reservas e aprovações expirados."""
     now = int(time.time())
