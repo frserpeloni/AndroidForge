@@ -50,6 +50,7 @@ function setup(url = "http://127.0.0.1:8765") {
     }
     if (url === "/api/health") return response({ core: "mock" });
     if (url === "/api/local/pairings/pending" && method === "GET") return response({items:state.pairings});
+    if (url === "/api/local/devices" && method === "GET") return response({items:[]});
     if (url === "/api/local/pairings" && method === "POST") {
       state.pairingInvites.push(body.device_id);
       return response({device_id:body.device_id,code:"ONE-TIME-TEST-CODE",expires_in:300},201);
