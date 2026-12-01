@@ -349,3 +349,42 @@ A documentação oficial consultada informa que o Funnel fornece URL pública HT
 7. Emitir a URL somente após o teste externo confirmar a resposta esperada e a autenticação negar clientes não autorizados.
 
 A decisão de transporte não autoriza exposição imediata. Não executar Funnel nem alterar bind, middleware, CORS ou firewall antes dos gates. PR #27 permanece aberta em Draft e sem merge. `main`, `C:\\SERMAX`, Terminal, memória e backups permanecem preservados.
+
+
+## Atualização de integração HTTP e acesso remoto, 01/12/2026
+
+Esta seção atualiza o estado operacional descrito nas entradas históricas anteriores. Os registros datados de 27/11 e anteriores permanecem como histórico, mas não representam o estado atual da branch.
+
+### Implementado e integrado na branch da PR #27
+
+- O módulo de identidade de dispositivos está integrado ao middleware HTTP de `backend/server.py` por meio de `authenticate_device_headers()`.
+- Rotas de pareamento foram conectadas à API: reserva e finalização remotas, criação/listagem/aprovação local de pareamentos e revogação local de dispositivos.
+- A credencial do dispositivo é entregue em cookies `Secure`, `HttpOnly` e `SameSite=Strict`; o segredo não é retornado no JSON da resposta.
+- As rotas de dados remotas exigem identidade e credencial válidas. As rotas administrativas sob `/api/local/` são bloqueadas no caminho remoto.
+- O middleware exige flag explícita de acesso remoto, Host público exato, proxy em lista confiável, indicação HTTPS e Origin exata nas operações mutáveis.
+- Limites por dispositivo, concorrência, payload e auditoria sem credenciais estão integrados ao caminho remoto.
+- A API continua com bind em loopback. O acesso remoto permanece desligado por padrão.
+
+### Validação automatizada no commit atual
+
+Commit: `79d1da105bf47bb3068aa7e8ea7c29cdbae3ad2b`.
+
+Em 01/12/2026, os workflows associados ao SHA concluíram com sucesso:
+- SERMAX Platform CI, execução #978 (push), cinco jobs aprovados: frontend-interaction, windows-validation, backend Python 3.12, frontend-check e backend Python 3.14.
+- SERMAX Platform CI, execução #979 (pull request), os mesmos cinco jobs aprovados.
+- SERMAX Homologation Package, execução #12 (push), job de empacotamento aprovado.
+
+O artefato `SERMAX-HOMOLOGACAO` foi gerado para esse SHA, ID `15490120874`, tamanho 102.141 bytes, SHA-256 `56ea1a8cd321169c19e84ad1f27a923021966b69145fc1f83101f7bdc1c3f4b6`, com expiração em 15/12/2026. O pacote não é instalador comercial e não habilita acesso remoto.
+
+### Pendências que impedem a ativação pública
+
+1. Não existe ainda uma interface gráfica administrativa local para o operador gerir pareamentos e dispositivos; as rotas administrativas locais existem no backend.
+2. O contrato real de cabeçalhos e endereço do proxy do Tailscale Funnel ainda não foi verificado no Windows físico. Os testes atuais simulam o proxy e não comprovam os cabeçalhos entregues pelo serviço real.
+3. Não foi feito teste de acesso externo em navegador Android ou em rede diferente da rede do servidor.
+4. O Funnel não foi ativado, não há URL pública emitida e a flag `SERMAX_REMOTE_ACCESS_ENABLED` permanece desativada.
+5. O avatar binário original aprovado do MAX ainda não está no repositório. O documento `assets/IDENTIDADE-VISUAL-MAX-OFICIAL.md` registra os hashes e as regras, mas não substitui os arquivos de imagem.
+6. A homologação do pacote no Windows físico do operador continua pendente.
+
+### Regras mantidas
+
+Não ativar Funnel, não alterar bind, firewall ou configuração de rede como atalho. Não declarar acesso remoto operacional antes dos testes reais e da revisão dos gates. Não fazer merge, retirar Draft ou publicar release. Não alterar `main`, `C:\\SERMAX`, Terminal, memória pessoal, backups ou Drive Connect.
