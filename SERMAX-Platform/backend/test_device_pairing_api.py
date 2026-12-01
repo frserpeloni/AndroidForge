@@ -76,6 +76,19 @@ class DevicePairingApiTests(unittest.TestCase):
         self.assertTrue(all("secure" in value.lower() for value in set_cookie))
         self.assertTrue(all("samesite=strict" in value.lower() for value in set_cookie))
 
+        active = self.client.get("/api/local/devices", headers=self.headers)
+        self.assertEqual(active.status_code, 200)
+        self.assertEqual(active.json()["items"][0]["device_id"], "android-phone")
+        self.assertNotIn("credential", active.text)
+        self.assertNotIn("credential_hash", active.text)
+
+        revoked = self.client.post(
+            "/api/local/devices/android-phone/revoke", headers=self.headers
+        )
+        self.assertEqual(revoked.status_code, 200)
+        after_revoke = self.client.get("/api/local/devices", headers=self.headers)
+        self.assertEqual(after_revoke.json()["items"], [])
+
     def test_remote_client_is_still_blocked_by_loopback_guard(self):
         external = TestClient(server.app, client=("192.0.2.20", 51001))
         try:
