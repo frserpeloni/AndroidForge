@@ -44,11 +44,17 @@ MAX_CONTEXT_FILE_CHARS = 3_500
 def collect_code_context(project_root: Path) -> str:
     """Coleta contexto real, priorizado e com truncamento sempre identificado."""
     sections: list[str] = []
-    remaining = MAX_CONTEXT_CHARS
+    used = 0
+    marker = (
+        "\\n[ARQUIVO TRUNCADO: contexto parcial. "
+        "Não inferir conteúdo ausente.]"
+    )
 
     for relative in CONTEXT_FILES:
         path = project_root / relative
-        if remaining <= 0:
+        separator = "\\n" if sections else ""
+        available = MAX_CONTEXT_CHARS - used - len(separator)
+        if available <= 0:
             break
         try:
             if not path.is_file() or path.stat().st_size > 1_000_000:
@@ -57,22 +63,28 @@ def collect_code_context(project_root: Path) -> str:
         except (OSError, UnicodeDecodeError):
             continue
 
-        allowance = min(MAX_CONTEXT_FILE_CHARS, remaining)
-        excerpt = content[:allowance]
-        section = f"\n--- {relative} ({len(content)} caracteres) ---\n{excerpt}"
-        if len(excerpt) < len(content):
-            section += (
-                "\n[ARQUIVO TRUNCADO: contexto parcial. "
-                "Não inferir conteúdo ausente.]"
-            )
-        if len(section) > remaining:
-            section = section[:remaining]
+        header = f"--- {relative} ({len(content)} caracteres) ---\\n"
+        body_budget = min(MAX_CONTEXT_FILE_CHARS, available - len(header))
+        if body_budget < 0:
+            break
+
+        truncated = len(content) > body_budget
+        if truncated:
+            body_budget = min(body_budget, max(0, available - len(header) - len(marker)))
+        excerpt = content[:body_budget]
+        section = header + excerpt
+        if truncated:
+            section += marker
+
+        if len(section) > available:
+            # Não sacrificar o marcador para preencher o limite.
+            break
         sections.append(section)
-        remaining -= len(section)
+        used += len(separator) + len(section)
 
     if not sections:
         return "[NENHUM ARQUIVO DE CONTEXTO DISPONÍVEL]"
-    return "\n".join(sections)
+    return "\\n".join(sections)
 
 
 def main() -> int:
