@@ -1,4 +1,5 @@
-"""Equipe SERMAX para desenvolvimento controlado da SERMAX Platform, com escopo LAN aprovado e workflow isolado simplificado."""
+"""Equipe SERMAX para desenvolvimento controlado da SERMAX Platform."""
+
 from __future__ import annotations
 
 import os
@@ -21,8 +22,7 @@ class PlatformWorkspaceAdapter(WorkspaceAdapter):
 
     def _resolve(self, relative: str | Path, *, allow_missing: bool = False) -> Path:
         raw = str(relative).replace("\\", "/")
-        parts = raw.split("/")
-        normalized = "/".join(parts)
+        normalized = "/".join(raw.split("/"))
         if normalized not in self.ALLOWED_PLATFORM_FILES:
             raise WorkspaceError(
                 "Fora do escopo: esta tarefa autoriza exclusivamente "
@@ -35,29 +35,41 @@ CONTEXT_FILES = (
     "backend/lan_security.py",
     "tests/test_lan_security.py",
 )
+MAX_CONTEXT_CHARS = 4_500
+MAX_CONTEXT_FILE_CHARS = 3_500
 
 
 def collect_code_context(project_root: Path) -> str:
-    sections = []
-    remaining = 3_500
+    """Coleta contexto real, priorizado e com truncamento sempre identificado."""
+    sections: list[str] = []
+    remaining = MAX_CONTEXT_CHARS
+
     for relative in CONTEXT_FILES:
         path = project_root / relative
-        if not path.is_file() or path.stat().st_size > 1_000_000 or remaining <= 0:
-            continue
+        if remaining <= 0:
+            break
         try:
+            if not path.is_file() or path.stat().st_size > 1_000_000:
+                continue
             content = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        # Arquivos de contrato crítico precisam chegar completos ao agente.
-        # O limite anterior de 900 caracteres cortava a implementação de
-        # instance_lock.py e induzia diagnósticos baseados em código parcial.
-        file_limit = 1_800 if relative == "backend/instance_lock.py" else 900
-        excerpt = content[: min(file_limit, remaining)]
-        section = f"\n--- {relative} ---\n{excerpt}" 
+
+        allowance = min(MAX_CONTEXT_FILE_CHARS, remaining)
+        excerpt = content[:allowance]
+        section = f"\n--- {relative} ({len(content)} caracteres) ---\n{excerpt}"
         if len(excerpt) < len(content):
-            section += "\n[ARQUIVO TRUNCADO PELO LIMITE DE CONTEXTO]"
+            section += (
+                "\n[ARQUIVO TRUNCADO: contexto parcial. "
+                "Não inferir conteúdo ausente.]"
+            )
+        if len(section) > remaining:
+            section = section[:remaining]
         sections.append(section)
         remaining -= len(section)
+
+    if not sections:
+        return "[NENHUM ARQUIVO DE CONTEXTO DISPONÍVEL]"
     return "\n".join(sections)
 
 
@@ -73,38 +85,27 @@ def main() -> int:
         return 2
 
     workspace = PlatformWorkspaceAdapter(project_root)
-    # O sandbox evita bytecode .pyc para permitir limpeza segura após testes isolados.
-    # TestRunner restaura a propriedade do sandbox antes da limpeza temporária.
     test_runner = TestRunner(workspace, timeout_seconds=300, isolate_as_nobody=True)
-    # Três tentativas permitem respeitar o Retry-After da Groq em HTTP 429.
     backend = GroqChatBackend(max_retries=3)
     evidence = (
         "GitHub Actions em checkout isolado. Esta tarefa autoriza escrita exclusivamente "
         "em backend/lan_security.py e tests/test_lan_security.py. O adaptador rejeita "
         "qualquer outro caminho, inclusive outros módulos backend, launcher, README e server.py. "
         "A validação do workspace impõe esse limite tecnicamente, não dependa somente do prompt. "
-        "Exija unittest. Toda alteração de "
-        "comportamento deve incluir teste novo ou atualizado em tests/test_*.py. "
-        "Nunca declare que adicionou teste se nenhum arquivo de teste estiver em files. "
-        "Se o contexto de um arquivo estiver marcado como truncado, não infira código "
-        "ausente: peça o arquivo completo ou escolha outro defeito com evidência completa. "
+        "Exija unittest. Toda alteração de comportamento deve incluir teste novo ou atualizado "
+        "em tests/test_*.py. Nunca declare que adicionou teste se nenhum arquivo de teste estiver "
+        "em files. Se o contexto estiver marcado como truncado, não infira código ausente. "
         "O TestRunner roda unittest e compileall em sandbox descartável; falha provoca rollback. "
-        "Não altere frontend, instalador, workflows, SERMAX-Windows, Terminal, memória, "
-        "backups, SERMAX Control ou Drive Connect. Não acesse C:\\SERMAX. "
-        "Não faça merge nem altere main. CI Linux não comprova homologação Windows. "
-        "Acesso remoto pela internet, a partir de Windows, Android e outros dispositivos, foi autorizado pelo operador. O PC central permanece como servidor único. " 
-        "Esta tarefa inicial está limitada ao módulo backend/lan_security.py e " 
-        "tests/test_lan_security.py: implemente pareamento por código de uso único, " 
-        "expiração, limites de tentativas, armazenamento de hash de credenciais, " 
-        "autenticação por dispositivo e revogação, com testes positivos e negativos. " 
-        "Não altere backend/server.py, launcher, bind, middleware, CORS, Host/Origin, " 
-        "TLS ou firewall nesta etapa. Não abra portas nem exponha a API. "
-        "Formato obrigatório da proposta do Programador: JSON puro com exatamente estas chaves: "
-        '{"summary":"...","files":[{"path":"backend/arquivo.py","content":"..."}],'
-        '"tests":["unittest"]}. A lista tests deve conter literalmente unittest.' 
-        "Inclua os testes unittest correspondentes entre os arquivos propostos. "
-        "Não retorne compileall como substituto de unittest. "
-        "Baseie-se no código real abaixo e prefira uma correção pequena.\n"
+        "Não altere frontend, instalador, workflows, SERMAX-Windows, Terminal, memória, backups, "
+        "SERMAX Control ou Drive Connect. Não acesse C:\\SERMAX. Não faça merge nem altere main. "
+        "CI Linux não comprova homologação Windows. O PC central permanece como servidor único. "
+        "Esta tarefa inicial está limitada ao módulo backend/lan_security.py e "
+        "tests/test_lan_security.py: implemente pareamento por código de uso único, expiração, "
+        "limites de tentativas, armazenamento de hash de credenciais, autenticação por dispositivo "
+        "e revogação, com testes positivos e negativos. Não altere backend/server.py, launcher, "
+        "bind, middleware, CORS, Host/Origin, TLS ou firewall nesta etapa. Não abra portas nem "
+        "exponha a API. A proposta deve ser JSON puro com exatamente summary, files e tests. "
+        "Inclua unittest nos testes propostos e baseie-se no código real abaixo.\n"
         + collect_code_context(project_root)
     )
     team = DevelopmentTeam(
