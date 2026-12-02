@@ -44,14 +44,16 @@ class WorkspaceAdapterTests(unittest.TestCase):
             root = Path(folder)
             adapter = PlatformWorkspaceAdapter(root)
             for allowed in (
-                "backend/lan_security.py",
-                "tests/test_lan_security.py",
+                "backend/run_local.bat",
+                "tests/test_platform_windows_stop.py",
             ):
                 with self.subTest(allowed=allowed):
                     diff = adapter.preview(allowed, "VALUE = True\n")
                     self.assertIsInstance(diff, str)
 
             for blocked in (
+                "backend/lan_security.py",
+                "tests/test_lan_security.py",
                 "backend/server.py",
                 "backend/device_auth.py",
                 "backend/instance_lock.py",
