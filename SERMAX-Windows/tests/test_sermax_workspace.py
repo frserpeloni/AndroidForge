@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 import sys
@@ -7,6 +8,12 @@ import sermax_workspace
 from pathlib import Path
 
 from sermax_workspace import WorkspaceAdapter, TestRunner, WorkspaceError
+from sermax_platform_github_agent_runner import (
+    CONTEXT_FILES,
+    MAX_CONTEXT_CHARS,
+    PlatformWorkspaceAdapter,
+    collect_code_context,
+)
 
 
 class WorkspaceAdapterTests(unittest.TestCase):
@@ -31,6 +38,49 @@ class WorkspaceAdapterTests(unittest.TestCase):
                          "memoria_neural_pestinha.json", ".git/config"):
                 with self.subTest(name=name), self.assertRaises(WorkspaceError):
                     ws.read_text(name)
+
+    def test_platform_agent_adapter_allows_only_the_two_task_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            adapter = PlatformWorkspaceAdapter(root)
+            for allowed in (
+                "backend/run_local.bat",
+                "tests/test_platform_windows_stop.py",
+            ):
+                with self.subTest(allowed=allowed):
+                    diff = adapter.preview(allowed, "VALUE = True\n")
+                    self.assertIsInstance(diff, str)
+
+            for blocked in (
+                "backend/lan_security.py",
+                "tests/test_lan_security.py",
+                "backend/server.py",
+                "backend/device_auth.py",
+                "backend/instance_lock.py",
+                "tests/test_api.py",
+                "README.md",
+                "sermax_platform_launcher.py",
+            ):
+                with self.subTest(blocked=blocked), self.assertRaises(WorkspaceError):
+                    adapter.preview(blocked, "VALUE = True\n")
+
+    def test_context_collection_does_not_apply_the_old_900_character_cutoff(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for relative in CONTEXT_FILES:
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("X" * 1_400, encoding="utf-8")
+
+            context = collect_code_context(root)
+            self.assertIn("X" * 1_000, context)
+            self.assertIn("[ARQUIVO TRUNCADO", context)
+            self.assertLessEqual(len(context), MAX_CONTEXT_CHARS)
+
+    def test_context_collection_marks_missing_or_unreadable_files_without_claiming_full_context(self):
+        with tempfile.TemporaryDirectory() as folder:
+            context = collect_code_context(Path(folder))
+            self.assertEqual(context, "[NENHUM ARQUIVO DE CONTEXTO DISPONÍVEL]")
 
     def test_blocks_symlink_escape(self):
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as outside:
@@ -59,7 +109,7 @@ class WorkspaceAdapterTests(unittest.TestCase):
             result = runner.run("unittest")
             self.assertEqual(result["status"], "passed", result["output"])
             self.assertIn("Ran 1 test", result["output"])
-
+            self.assertFalse((tests_dir / "__pycache__").exists())
 
     def test_test_runner_enforces_output_limit_during_execution(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -85,7 +135,6 @@ class WorkspaceAdapterTests(unittest.TestCase):
             ws = WorkspaceAdapter(root)
             with self.assertRaises(WorkspaceError):
                 ws.write_text("file.txt", "new")
-
 
     def test_isolated_workspace_copy_excludes_credentials_and_build_artifacts(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -113,6 +162,20 @@ class WorkspaceAdapterTests(unittest.TestCase):
         self.assertTrue(sermax_workspace._is_inside_windows_install(r"C:\\SERMAX"))
         self.assertTrue(sermax_workspace._is_inside_windows_install(r"C:\\SERMAX\\workspace"))
         self.assertFalse(sermax_workspace._is_inside_windows_install(r"C:\\SERMAX_DEV"))
+
+    def test_restore_sandbox_ownership_for_temporary_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sandbox = Path(folder) / "workspace"
+            sandbox.mkdir()
+            runner = TestRunner(WorkspaceAdapter(folder), isolate_as_nobody=True)
+            with patch("sermax_workspace.subprocess.run") as mocked:
+                runner._restore_sandbox_ownership(sandbox)
+            args = mocked.call_args.args[0]
+            self.assertEqual(args[:4], ["sudo", "-n", "chown", "-R"])
+            self.assertEqual(args[4], f"{os.getuid()}:{os.getgid()}")
+            self.assertEqual(args[5], str(sandbox))
+            self.assertTrue(mocked.call_args.kwargs["check"])
+
 
 if __name__ == "__main__":
     unittest.main()

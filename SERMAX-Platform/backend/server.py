@@ -1,6 +1,8 @@
 """API local da Plataforma SERMAX, com projetos persistentes e histórico SQLite."""
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import importlib
 import json
 import os
@@ -13,28 +15,41 @@ import urllib.error
 import urllib.request
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 import ipaddress
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from attachment_service import router as attachments_router
+from device_auth import DeviceAuthenticationError, authenticate_device_headers
+from device_pairing_api import create_pairing_router
 from ocr_service import get_ocr_engine_status
+from pairing_rate_limit import SQLiteSlidingWindowRateLimiter
+from request_body_limit import RequestBodyLimitMiddleware
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE_DIR = Path(os.environ.get("SERMAX_CORE_DIR", ROOT / "SERMAX-Windows")).resolve()
 DATA_DIR = Path(os.environ.get("SERMAX_PLATFORM_DATA", Path.home() / ".sermax-platform")).expanduser().resolve()
 DB_PATH = DATA_DIR / "platform.sqlite3"
+SECURITY_DB_PATH = DATA_DIR / "device_security.sqlite3"
 MAX_MESSAGE_CHARS = 8000
 CHAT_LOCK = threading.Lock()
 STREAM_SLOT = threading.Lock()
 CORE_MODULE: Any = None
 CORE_ERROR: str | None = None
+
+# Limites persistentes aplicados somente às sessões remotas autenticadas.
+REMOTE_REQUEST_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=120, window_seconds=60)
+REMOTE_MUTATION_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=30, window_seconds=60)
+REMOTE_CHAT_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=6, window_seconds=60)
+REMOTE_UPLOAD_RATE_LIMITER = SQLiteSlidingWindowRateLimiter(limit=10, window_seconds=60)
+REMOTE_REQUEST_SEMAPHORE = asyncio.Semaphore(16)
 
 app = FastAPI(title="SERMAX Platform API", version="0.3.0", docs_url=None, redoc_url=None)
 WEB_DIR = ROOT / "SERMAX-Platform"
@@ -182,6 +197,47 @@ def load_core():
     return CORE_MODULE
 
 
+def _audit_remote_event(event: str, device_id: str | None = None) -> None:
+    """Registra eventos de segurança sem cookies, credenciais, IPs ou conteúdo."""
+    device_hash = (
+        hashlib.sha256(device_id.encode("utf-8")).hexdigest()
+        if isinstance(device_id, str) and device_id
+        else None
+    )
+    conn = None
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(SECURITY_DB_PATH, timeout=5)
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS remote_security_audit (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                occurred_at TEXT NOT NULL,
+                event TEXT NOT NULL,
+                device_hash TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_remote_security_audit_time
+            ON remote_security_audit(occurred_at)
+        """)
+        conn.execute(
+            "INSERT INTO remote_security_audit(occurred_at,event,device_hash) VALUES(?,?,?)",
+            (utc_now(), event, device_hash),
+        )
+        conn.execute(
+            "DELETE FROM remote_security_audit WHERE occurred_at < ?",
+            ((datetime.now(timezone.utc) - timedelta(days=90)).isoformat(),),
+        )
+        conn.commit()
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def project_or_404(conn: sqlite3.Connection, project_id: str, include_archived: bool = False):
     row = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
     if row is None or (row["archived"] and not include_archived):
@@ -196,29 +252,142 @@ def startup() -> None:
 
 @app.middleware("http")
 async def local_origin_guard(request: Request, call_next):
-    # Validação do cabeçalho Host (mantida para compatibilidade)
-    host = request.headers.get("host", "")
-    if host not in {"127.0.0.1:8765", "localhost:8765"}:
-        return JSONResponse(status_code=403, content={"detail": "A API aceita somente acesso local."})
+    """Mantém administração local e exige identidade para rotas remotas via proxy confiável.
 
-    # Validação do cabeçalho Origin (mantida)
-    origin = request.headers.get("origin")
-    if origin and origin not in {"http://127.0.0.1:8765", "http://localhost:8765"}:
-        return JSONResponse(status_code=403, content={"detail": "Origem não autorizada."})
-
-    # Nova verificação do IP real do cliente
+    O acesso remoto permanece desligado por padrão. A ativação exige configuração
+    explícita do host público, do proxy confiável e da indicação HTTPS do proxy.
+    """
     client = request.client
     if client is None:
         return JSONResponse(status_code=403, content={"detail": "Cliente desconhecido."})
     try:
-        ip = ipaddress.ip_address(client.host)
+        peer_ip = ipaddress.ip_address(client.host)
     except ValueError:
         return JSONResponse(status_code=403, content={"detail": "IP inválido."})
-    if not ip.is_loopback:
-        return JSONResponse(status_code=403, content={"detail": "Acesso externo não permitido."})
 
-    return await call_next(request)
+    host = request.headers.get("host", "").strip().lower()
+    origin = request.headers.get("origin")
+    local_hosts = {"127.0.0.1:8765", "localhost:8765"}
+    local_origins = {"http://127.0.0.1:8765", "http://localhost:8765"}
 
+    # A interface administrativa permanece acessível no próprio PC.
+    if peer_ip.is_loopback and host in local_hosts:
+        if origin and origin not in local_origins:
+            return JSONResponse(status_code=403, content={"detail": "Origem não autorizada."})
+        return await call_next(request)
+
+    # Configuração ausente equivale a acesso remoto desativado.
+    if os.environ.get("SERMAX_REMOTE_ACCESS_ENABLED") != "1":
+        return JSONResponse(status_code=403, content={"detail": "Acesso externo não habilitado."})
+
+    public_host = os.environ.get("SERMAX_PUBLIC_HOST", "").strip().lower()
+    if not public_host or host != public_host:
+        return JSONResponse(status_code=403, content={"detail": "Host público não autorizado."})
+
+    trusted_proxy_values = os.environ.get(
+        "SERMAX_TRUSTED_PROXY_IPS", "127.0.0.1,::1"
+    ).split(",")
+    try:
+        trusted_proxy_ips = {
+            ipaddress.ip_address(value.strip())
+            for value in trusted_proxy_values
+            if value.strip()
+        }
+    except ValueError:
+        return JSONResponse(status_code=503, content={"detail": "Configuração de proxy inválida."})
+
+    if peer_ip not in trusted_proxy_ips:
+        return JSONResponse(status_code=403, content={"detail": "Proxy de entrada não autorizado."})
+
+    # Somente o proxy autorizado pode afirmar o protocolo externo.
+    if request.headers.get("x-forwarded-proto", "").casefold() != "https":
+        return JSONResponse(status_code=403, content={"detail": "Conexão HTTPS do proxy não confirmada."})
+
+    expected_origin = "https://" + public_host
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and origin != expected_origin:
+        return JSONResponse(status_code=403, content={"detail": "Origem obrigatória ou não autorizada."})
+    if origin and origin != expected_origin:
+        return JSONResponse(status_code=403, content={"detail": "Origem pública não autorizada."})
+
+    # Administração, convites e revogação nunca ficam disponíveis pela internet.
+    if request.url.path.startswith("/api/local/"):
+        return JSONResponse(status_code=403, content={"detail": "Operação restrita ao computador central."})
+
+    # Página e saúde mínima públicas. Pareamento depende de código de uso único
+    # e aprovação local. Todas as demais rotas de dados exigem credencial individual.
+    if request.url.path in {"/", "/styles.css", "/app.js", "/api/health"}:
+        return await call_next(request)
+    if request.url.path in {
+        "/api/device/pairing/reserve",
+        "/api/device/pairing/finalize",
+    } and request.method == "POST":
+        return await call_next(request)
+
+    try:
+        cookie_device = request.cookies.get("sermax_device_id")
+        cookie_credential = request.cookies.get("sermax_device_credential")
+        device_id = authenticate_device_headers(
+            cookie_device,
+            "Bearer " + cookie_credential if cookie_credential else None,
+            db_path=SECURITY_DB_PATH,
+        )
+    except DeviceAuthenticationError:
+        _audit_remote_event("authentication_rejected")
+        return JSONResponse(status_code=401, content={"detail": "Dispositivo não autenticado."})
+
+    # Contadores por dispositivo, persistentes no banco de segurança. O ID é
+    # transformado em hash antes de compor a chave armazenada.
+    device_bucket = hashlib.sha256(device_id.encode("utf-8")).hexdigest()
+    checks = [(REMOTE_REQUEST_RATE_LIMITER, f"remote:request:{device_bucket}")]
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        checks.append((REMOTE_MUTATION_RATE_LIMITER, f"remote:mutation:{device_bucket}"))
+    if request.method == "POST" and request.url.path in {"/api/chat", "/api/chat/stream"}:
+        checks.append((REMOTE_CHAT_RATE_LIMITER, f"remote:chat:{device_bucket}"))
+    if request.method == "POST" and request.url.path.endswith("/attachments"):
+        checks.append((REMOTE_UPLOAD_RATE_LIMITER, f"remote:upload:{device_bucket}"))
+    try:
+        for limiter, key in checks:
+            if not limiter.allow(key, str(SECURITY_DB_PATH)):
+                _audit_remote_event("rate_limit_rejected", device_id)
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Limite de requisições atingido. Aguarde antes de tentar novamente."},
+                    headers={"Retry-After": "60", "Cache-Control": "no-store"},
+                )
+    except Exception:
+        # Falha do armazenamento de segurança bloqueia a requisição remota.
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Controle de segurança temporariamente indisponível."},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    try:
+        await asyncio.wait_for(REMOTE_REQUEST_SEMAPHORE.acquire(), timeout=0.05)
+    except asyncio.TimeoutError:
+        _audit_remote_event("concurrency_limit_rejected", device_id)
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Capacidade simultânea da Plataforma atingida. Tente novamente."},
+            headers={"Retry-After": "2", "Cache-Control": "no-store"},
+        )
+
+    request.state.sermax_device_id = device_id
+    try:
+        response = await call_next(request)
+    except Exception:
+        REMOTE_REQUEST_SEMAPHORE.release()
+        raise
+    response.background = BackgroundTask(REMOTE_REQUEST_SEMAPHORE.release)
+    return response
+
+
+# Limita o corpo antes do parser JSON/multipart, inclusive em uploads fragmentados.
+MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024
+app.add_middleware(
+    RequestBodyLimitMiddleware,
+    max_body_bytes=MAX_REQUEST_BODY_BYTES,
+)
 
 @app.get("/", include_in_schema=False)
 def index():
@@ -235,11 +404,35 @@ def javascript():
     return FileResponse(WEB_DIR / "app.js", media_type="application/javascript")
 
 
+@app.get("/api/device/session")
+def device_session(request: Request):
+    """Confirma a sessão autenticada sem expor a credencial ao JavaScript."""
+    return {"authenticated": True, "device_id": request.state.sermax_device_id}
+
+
+@app.post("/api/device/logout")
+def device_logout(request: Request, response: Response):
+    """Encerra a sessão deste navegador sem revogar o dispositivo cadastrado."""
+    device_id = getattr(request.state, "sermax_device_id", None)
+    if not device_id:
+        raise HTTPException(status_code=401, detail="Dispositivo não autenticado.")
+
+    for cookie_name in ("sermax_device_id", "sermax_device_credential"):
+        response.delete_cookie(
+            cookie_name,
+            path="/",
+            secure=True,
+            httponly=True,
+            samesite="strict",
+        )
+    response.headers["Cache-Control"] = "no-store"
+    _audit_remote_event("device_session_logout", device_id)
+    return {"logged_out": True, "device_id": device_id}
+
 @app.get("/api/health")
 def health():
-    return {"status": "online", "service": "sermax-platform-api", "version": app.version,
-            "core": "loaded" if CORE_MODULE is not None else ("error" if CORE_ERROR else "not_loaded"),
-            "timestamp": utc_now()}
+    # Endpoint público intencionalmente mínimo, sem estado interno do núcleo.
+    return {"status": "online", "service": "sermax-platform-api", "version": app.version}
 
 
 @app.get("/api/models")
@@ -836,6 +1029,7 @@ def chat_stream(payload: ChatInput):
 
 
 app.include_router(attachments_router)
+app.include_router(create_pairing_router(lambda: SECURITY_DB_PATH))
 
 
 if __name__ == "__main__":

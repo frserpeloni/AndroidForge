@@ -236,3 +236,39 @@ python SERMAX-Platform/tools/check_local_inference.py
 O script envia uma solicitação fixa ao SERMAX. O núcleo tenta OpenJarvis local e usa Ollama local como fallback, conforme a configuração existente. A variável `SERMAX_JARVIS_PYTHON` deve apontar para o `python.exe` do ambiente OpenJarvis já instalado para que esse backend seja testado; sem ela, o adaptador procura `.venv-jarvis` dentro da pasta temporária e tende a seguir pelo fallback Ollama. O modelo definido no núcleo é `sermax`; confirme que esse modelo existe no Ollama com `ollama list`.
 
 O script direciona `SERMAX_ROOT` para uma pasta temporária, não carrega os arquivos de memória pessoais e bloqueia as funções de execução de comandos e planos. A pergunta fixa é `Responda exatamente com SERMAX_LOCAL_OK e nada mais.`. O relatório indica backend, agente, fallback e resposta. A pasta temporária é removida ao encerrar. O teste executa inferência real nos motores locais e pode levar alguns minutos; não é executado pelo CI.
+
+## Política de autenticação remota em desenvolvimento
+
+O middleware mantém o acesso local por loopback e adiciona uma política fechada por padrão para uma futura entrada HTTPS por proxy confiável.
+
+A política remota exige simultaneamente:
+- `SERMAX_REMOTE_ACCESS_ENABLED=1`, habilitação explícita;
+- `SERMAX_PUBLIC_HOST`, hostname público exato, sem curingas;
+- `SERMAX_TRUSTED_PROXY_IPS`, lista de IPs exatos autorizados a atuar como proxy;
+- cabeçalho `X-Forwarded-Proto: https` recebido de um peer que esteja na lista de proxies;
+- Host e Origin compatíveis com o hostname público;
+- sessão individual em cookies `sermax_device_id` e `sermax_device_credential`, ambos `Secure`, `HttpOnly`, `SameSite=Strict`, com validade alinhada à credencial; o segredo não é entregue ao JavaScript;
+- cabeçalho `Origin` exato obrigatório em toda requisição remota que altera estado (`POST`, `PUT`, `PATCH`, `DELETE`).
+
+As rotas administrativas `/api/local/*` continuam exclusivas do acesso local. As rotas de reserva e finalização de pareamento permanecem sem sessão prévia, pois fazem parte do primeiro vínculo, mas dependem do código temporário e da aprovação no computador central. A finalização emite a sessão exclusivamente por cookies protegidos. O endpoint `/api/device/session` confirma a identidade sem expor o segredo. O endpoint `POST /api/device/logout` encerra a sessão do navegador removendo os dois cookies protegidos, sem revogar o cadastro do dispositivo. A interface remota apresenta a ação “Sair deste dispositivo”.
+
+**Não habilite a variável remota nesta versão.** O acesso remoto continua desligado. A interface do navegador já possui tela de pareamento, reserva do código, verificação manual da aprovação e sessão por cookie HttpOnly. O identificador da reserva fica em `sessionStorage` somente durante o pareamento, nunca a credencial. Ainda falta confirmar em execução real quais cabeçalhos o proxy Tailscale entrega ao backend e validar o comportamento do proxy. O teste automatizado simula um proxy confiável e não comprova o comportamento de rede do Tailscale Funnel.
+
+O Funnel termina TLS no daemon Tailscale e encaminha o tráfego ao serviço local. A documentação oficial informa que o tráfego Funnel não inclui os cabeçalhos de identidade do Tailscale Serve. Por isso, a Plataforma não usa identidade Tailscale como autenticação de usuário. O proxy e seus cabeçalhos precisam passar por homologação antes de qualquer ativação.
+
+Referências:
+- https://tailscale.com/docs/features/tailscale-funnel
+- https://tailscale.com/docs/features/tailscale-serve
+- https://tailscale.com/docs/reference/tailscale-cli/funnel
+
+O limitador de pareamento persiste eventos em SQLite e aplica três camadas: até 120 tentativas por minuto e operação para o peer observado pelo backend, até 30 por minuto e operação para o IP externo validado e oito por minuto e operação para cada identificador de dispositivo. O IP externo só é aceito quando o peer corresponde exatamente a um proxy confiável, o Host coincide com `SERMAX_PUBLIC_HOST`, `X-Forwarded-Proto` é `https` e `X-Forwarded-For` contém um único IP válido. O código do Tailscale substitui `X-Forwarded-For` pelo endereço de origem observado no proxy. O teto por peer permanece ativo para conter abuso agregado; o limite por IP reduz a interferência entre clientes que compartilham o proxy.
+
+Testes da política: `backend/test_remote_access_guard.py`. Testes do limitador: `backend/test_pairing_rate_limit.py`. O CI executa ambos em Linux e Windows, além das baterias existentes.
+
+Para sessões remotas autenticadas, a API mantém limitadores persistentes por dispositivo, com a chave do dispositivo armazenada como hash: 120 requisições gerais por minuto, 30 mutações por minuto, seis solicitações de chat por minuto e dez uploads por minuto. O controle usa SQLite e bloqueia a requisição com HTTP 429 e `Retry-After: 60` quando o teto é atingido. Se o banco de segurança não estiver disponível, a requisição remota falha fechada com HTTP 503. O endpoint público `GET /api/health` retorna somente status, serviço e versão, sem informar o estado interno do núcleo.
+
+A API também limita a 16 requisições remotas autenticadas em processamento simultâneo. Quando a capacidade se esgota, responde HTTP 429 com `Retry-After: 2`. A inferência de chat segue com seu bloqueio global existente; uploads seguem serializados pelo bloqueio do serviço de anexos. Eventos de autenticação rejeitada, limite de taxa, limite de concorrência e logout são registrados na tabela `remote_security_audit`, no banco de segurança. O registro guarda tipo de evento e hash do identificador do dispositivo, nunca cookies, credenciais, IPs ou conteúdo de mensagens. A retenção é de 90 dias.
+
+Esses controles reduzem abuso por dispositivo e contenção de carga, mas ainda exigem homologação de carga no PC central. A ativação do Funnel continua proibida até a validação restante e o teste real em rede externa.
+
+O servidor aplica `RequestBodyLimitMiddleware` antes do parsing das rotas. O limite global é 12 MiB por requisição, incluindo corpos JSON e multipart. O middleware rejeita `Content-Length` acima do teto antes de chamar a rota e também conta os blocos recebidos quando o corpo chega em partes sem `Content-Length`. O teto acomoda um anexo de até 10 MiB e o overhead multipart. Testes: `backend/test_request_body_limit.py`. O limite não substitui os limites específicos por formato, arquivo e conversa. O workflow `sermax-platform-ci.yml` executa essa suíte em Python 3.12, Python 3.14 e Windows.

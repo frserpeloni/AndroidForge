@@ -37,7 +37,9 @@ elif getattr(sys, "frozen", False):
     BASE_DIR = os.path.dirname(os.path.abspath(sys.executable))
 else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ARQUIVO_MEMORIA = os.path.join(BASE_DIR, "memoria_sermax.json")
+# Dados persistentes do usuário ficam fora da árvore de código quando configurado pela Plataforma.
+DATA_DIR = os.path.abspath(os.environ.get("SERMAX_DATA_DIR", BASE_DIR))
+ARQUIVO_MEMORIA = os.path.join(DATA_DIR, "memoria_sermax.json")
 MAX_MEMORIAS = 500
 
 # Rede neural opcional Pestinha. Estado separado da memória pessoal SERMAX.
@@ -53,7 +55,7 @@ def _obter_widget_controller():
     try:
         from sermax_widget_state import WidgetStateController
         from sermax_pestinha_adapter import PestinhaAdapter
-        neural_path = os.path.join(BASE_DIR, "memoria_neural_pestinha.json")
+        neural_path = os.path.join(DATA_DIR, "memoria_neural_pestinha.json")
         _widget_adapter = PestinhaAdapter(neural_path)
         _widget_controller = WidgetStateController(neural_adapter=_widget_adapter)
         if not _widget_adapter.available:

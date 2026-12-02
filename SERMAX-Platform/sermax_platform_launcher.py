@@ -231,7 +231,11 @@ def _run_server(args, root: Path, data_dir: Path) -> int:
     os.environ.setdefault("SERMAX_PLATFORM_DATA", str(data_dir))
     core_candidates = (root / "SERMAX-Windows", root.parent / "SERMAX-Windows")
     core_dir = next((candidate for candidate in core_candidates if (candidate / "sermax_core.py").is_file()), core_candidates[0])
-    os.environ.setdefault("SERMAX_CORE_DIR", str(core_dir))
+    # Keep runtime code paths separate from persistent user data. SERMAX_ROOT
+    # is also used by the OpenJarvis adapter to locate its worker and venv.
+    os.environ["SERMAX_CORE_DIR"] = str(core_dir.resolve())
+    os.environ["SERMAX_ROOT"] = str(core_dir.resolve())
+    os.environ["SERMAX_DATA_DIR"] = str(data_dir.resolve())
 
     sys.path.insert(0, str(backend))
     os.chdir(backend)

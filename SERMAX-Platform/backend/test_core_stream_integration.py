@@ -18,8 +18,9 @@ class CoreStreamingIntegrationTests(unittest.TestCase):
             with patch.dict(
                 os.environ,
                 {
-                    "SERMAX_ROOT": isolated_root,
+                    "SERMAX_ROOT": str(core_dir),
                     "SERMAX_CORE_DIR": str(core_dir),
+                    "SERMAX_DATA_DIR": isolated_root,
                 },
             ):
                 sys.path.insert(0, str(core_dir))
@@ -66,7 +67,9 @@ class CoreStreamingIntegrationTests(unittest.TestCase):
                     self.assertEqual(core.ultimo_diagnostico_roteamento["backend"], "ollama")
                     self.assertIn("OpenJarvis indisponível no teste", core.ultimo_diagnostico_roteamento["fallback"])
                     self.assertEqual(core.sessao[-1], {"role": "assistant", "content": "Olá MAX"})
-                    self.assertFalse((Path(isolated_root) / "memoria_sermax.json").exists())
+                    self.assertEqual(core.ARQUIVO_MEMORIA, str(Path(isolated_root) / "memoria_sermax.json"))
+                    self.assertFalse((core_dir / "memoria_sermax.json").exists())
+                    self.assertFalse((Path(isolated_root) / "memoria_neural_pestinha.json").exists())
                 finally:
                     sys.path.remove(str(core_dir))
 
