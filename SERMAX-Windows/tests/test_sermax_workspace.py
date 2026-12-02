@@ -48,7 +48,7 @@ class WorkspaceAdapterTests(unittest.TestCase):
                 "tests/test_lan_security.py",
             ):
                 with self.subTest(allowed=allowed):
-                    diff = adapter.preview(allowed, "VALUE = True\\n")
+                    diff = adapter.preview(allowed, "VALUE = True\n")
                     self.assertIsInstance(diff, str)
 
             for blocked in (
@@ -60,7 +60,7 @@ class WorkspaceAdapterTests(unittest.TestCase):
                 "sermax_platform_launcher.py",
             ):
                 with self.subTest(blocked=blocked), self.assertRaises(WorkspaceError):
-                    adapter.preview(blocked, "VALUE = True\\n")
+                    adapter.preview(blocked, "VALUE = True\n")
 
     def test_context_collection_does_not_apply_the_old_900_character_cutoff(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -94,10 +94,10 @@ class WorkspaceAdapterTests(unittest.TestCase):
             tests_dir = root / "tests"
             tests_dir.mkdir()
             (tests_dir / "test_smoke.py").write_text(
-                "import unittest\\n"
-                "class SmokeTests(unittest.TestCase):\\n"
-                "    def test_runner_executes_discovered_tests(self):\\n"
-                "        self.assertTrue(True)\\n",
+                "import unittest\n"
+                "class SmokeTests(unittest.TestCase):\n"
+                "    def test_runner_executes_discovered_tests(self):\n"
+                "        self.assertTrue(True)\n",
                 encoding="utf-8",
             )
             ws = WorkspaceAdapter(root)
@@ -138,7 +138,7 @@ class WorkspaceAdapterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "workspace"
             root.mkdir()
-            (root / "module.py").write_text("VALUE = 1\\n", encoding="utf-8")
+            (root / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
             (root / ".venv-jarvis").mkdir()
             (root / ".venv-jarvis" / "secretless-runtime.txt").write_text("runtime")
             (root / ".deps" / "pestinha").mkdir(parents=True)
