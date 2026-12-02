@@ -16,8 +16,8 @@ class PlatformWorkspaceAdapter(WorkspaceAdapter):
     """Restringe a tarefa remota aos dois arquivos explicitamente autorizados."""
 
     ALLOWED_PLATFORM_FILES = {
-        "backend/lan_security.py",
-        "tests/test_lan_security.py",
+        "backend/run_local.bat",
+        "tests/test_platform_windows_stop.py",
     }
 
     def _resolve(self, relative: str | Path, *, allow_missing: bool = False) -> Path:
@@ -26,14 +26,16 @@ class PlatformWorkspaceAdapter(WorkspaceAdapter):
         if normalized not in self.ALLOWED_PLATFORM_FILES:
             raise WorkspaceError(
                 "Fora do escopo: esta tarefa autoriza exclusivamente "
-                "backend/lan_security.py e tests/test_lan_security.py."
+                "backend/run_local.bat e tests/test_platform_windows_stop.py."
             )
         return super()._resolve(relative, allow_missing=allow_missing)
 
 
 CONTEXT_FILES = (
-    "backend/lan_security.py",
-    "tests/test_lan_security.py",
+    "backend/run_local.bat",
+    "tests/test_platform_windows_stop.py",
+    "sermax_platform_launcher.py",
+    "backend/windows_stop.py",
 )
 MAX_CONTEXT_CHARS = 4_500
 MAX_CONTEXT_FILE_CHARS = 3_500
@@ -74,10 +76,19 @@ def collect_code_context(project_root: Path) -> str:
 
 
 def main() -> int:
-    objective = os.environ.get("SERMAX_DEV_TASK", "").strip()
-    if not objective:
-        print("SERMAX_DEV_TASK vazio.", file=sys.stderr)
-        return 2
+    # Tarefa fixa: prevalece sobre o texto antigo ainda presente no workflow.
+    objective = (
+        "Investigue e corrija a falha Windows no teste "
+        "test_run_local_batch_signals_event_without_starting_server. "
+        "Determine por evidência por que run_local.bat --stop retorna código "
+        "diferente de zero ou bloqueia. Corrija o fluxo do batch para operações "
+        "de controle sem exigir entrada interativa em CI. Preserve mensagens e "
+        "códigos de erro. Atualize os testes para cobrir sucesso e falhas do "
+        "launcher e ausência de interpretador quando aplicável. Não aumente "
+        "timeout para mascarar o problema. Não altere launcher, windows_stop.py, "
+        "server.py, frontend, workflows, instalador ou qualquer outro arquivo. "
+        "A proposta deve conter somente os dois arquivos autorizados."
+    )
 
     project_root = Path(__file__).resolve().parents[1] / "SERMAX-Platform"
     if not project_root.is_dir():
@@ -88,24 +99,22 @@ def main() -> int:
     test_runner = TestRunner(workspace, timeout_seconds=300, isolate_as_nobody=True)
     backend = GroqChatBackend(max_retries=3)
     evidence = (
-        "GitHub Actions em checkout isolado. Esta tarefa autoriza escrita exclusivamente "
-        "em backend/lan_security.py e tests/test_lan_security.py. O adaptador rejeita "
-        "qualquer outro caminho, inclusive outros módulos backend, launcher, README e server.py. "
-        "A validação do workspace impõe esse limite tecnicamente, não dependa somente do prompt. "
-        "Exija unittest. Toda alteração de comportamento deve incluir teste novo ou atualizado "
-        "em tests/test_*.py. Nunca declare que adicionou teste se nenhum arquivo de teste estiver "
-        "em files. Se o contexto estiver marcado como truncado, não infira código ausente. "
-        "O TestRunner roda unittest e compileall em sandbox descartável; falha provoca rollback. "
-        "Não altere frontend, instalador, workflows, SERMAX-Windows, Terminal, memória, backups, "
-        "SERMAX Control ou Drive Connect. Não acesse C:\\SERMAX. Não faça merge nem altere main. "
-        "CI Linux não comprova homologação Windows. O PC central permanece como servidor único. "
-        "Esta tarefa inicial está limitada ao módulo backend/lan_security.py e "
-        "tests/test_lan_security.py: implemente pareamento por código de uso único, expiração, "
-        "limites de tentativas, armazenamento de hash de credenciais, autenticação por dispositivo "
-        "e revogação, com testes positivos e negativos. Não altere backend/server.py, launcher, "
-        "bind, middleware, CORS, Host/Origin, TLS ou firewall nesta etapa. Não abra portas nem "
-        "exponha a API. A proposta deve ser JSON puro com exatamente summary, files e tests. "
-        "Inclua unittest nos testes propostos e baseie-se no código real abaixo.\n"
+        "GitHub Actions em checkout isolado. Escrita autorizada exclusivamente em "
+        "backend/run_local.bat e tests/test_platform_windows_stop.py. O adaptador "
+        "rejeita tecnicamente qualquer outro caminho. O launcher e "
+        "backend/windows_stop.py são contexto somente leitura. Investigue a causa "
+        "primária do retorno não zero antes de corrigir. O batch não deve bloquear "
+        "em pause em execução não interativa; preserve mensagens e códigos de erro. "
+        "Não esconda falhas do launcher, não converta erro em sucesso e não aumente "
+        "timeout para mascarar o problema. Inclua testes unittest para os ramos "
+        "alterados. Se o contexto estiver truncado, não infira conteúdo ausente. "
+        "O TestRunner executa unittest e compileall em sandbox descartável; falha "
+        "provoca rollback. Não altere outros módulos, workflows, SERMAX-Windows, "
+        "Terminal, memória, backups, SERMAX Control ou Drive Connect. Não acesse "
+        "C:\\SERMAX. Não faça merge nem altere main. CI Linux não comprova "
+        "homologação Windows. Preserve a API em loopback e não abra portas. "
+        "A proposta deve ser JSON puro com exatamente summary, files e tests. "
+        "Inclua unittest nos testes propostos e baseie-se no código real abaixo.\\n"
         + collect_code_context(project_root)
     )
     team = DevelopmentTeam(
